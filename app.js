@@ -92,10 +92,26 @@ function renderProjects(){
 async function loadModels(host=state.selected?.hostId||state.hostId,cwd=state.selected?.cwd||state.projects.find(p=>p.id===state.projectId)?.rootPaths[0]){
   const deviceId=transport.deviceId,data=await api(`/api/models?hostId=${encodeURIComponent(host)}${cwd?'&cwd='+encodeURIComponent(cwd):''}`);if(deviceId===transport.deviceId&&host===(state.selected?.hostId||state.hostId)){state.models=data.models||[];state.defaults=data;renderModelControls();}return data;
 }
-function modelOptions(select,models,current){const entries=[...models];if(current&&!entries.some(m=>m.id===current))entries.unshift({id:current,name:current});select.replaceChildren(...entries.map(m=>{const o=el('option',null,m.name||m.id);o.value=m.id;return o;}));select.value=current||entries.find(m=>m.default)?.id||entries[0]?.id||'';}
-function effortOptions(select,models,model,current){const item=models.find(m=>m.id===model),values=item?.efforts?.length?[...item.efforts]:['low','medium','high','xhigh'];if(current&&!values.includes(current))values.push(current);select.replaceChildren(...values.map(value=>{const o=el('option',null,'思考：'+(effortNames[value]||value));o.value=value;return o;}));select.value=current&&values.includes(current)?current:item?.defaultEffort||'medium';}
-function renderModelControls(){const c=state.conversation||state.selected;if(!c)return;modelOptions($('chat-model'),state.models,c.settings?.model||c.model||state.defaults.defaultModel);effortOptions($('chat-effort'),state.models,$('chat-model').value,c.settings?.effort||c.effort||state.defaults.defaultEffort);}
-async function saveModel(){if(!state.selected)return;const epoch=state.epoch,target={...state.selected};$('operation-info').textContent='应用后续轮次的模型设置…';try{await api('/api/settings',{...target,settings:{model:$('chat-model').value,effort:$('chat-effort').value}});if(epoch===state.epoch)$('operation-info').textContent='模型与思考强度已更新。';}catch(e){if(epoch===state.epoch)$('operation-error').textContent=e.message;}}
+function syncPicker(select,options,value){
+  const same=select.options.length===options.length&&options.every((o,i)=>o.value===select.options[i].value&&o.text===select.options[i].text);
+  if(!same)select.replaceChildren(...options);
+  if(select.value!==value)select.value=value;
+}
+let pickerEpoch=-1, pendingSettings=null;
+for(const id of ['chat-model','chat-effort']){
+  const select=$(id);
+  select.addEventListener('focus',()=>{pickerEpoch=state.epoch;});
+  select.addEventListener('blur',()=>{
+    pickerEpoch=-1;
+    setTimeout(renderModelControls,0);
+  });
+}
+function modelOptions(select,models,current){const entries=[...models];if(current&&!entries.some(m=>m.id===current))entries.unshift({id:current,name:current});syncPicker(select,entries.map(m=>{const o=el('option',null,m.name||m.id);o.value=m.id;return o;}),current||entries.find(m=>m.default)?.id||entries[0]?.id||'');}
+function effortOptions(select,models,model,current){const item=models.find(m=>m.id===model),values=item?.efforts?.length?[...item.efforts]:['low','medium','high','xhigh'];if(current&&!values.includes(current))values.push(current);syncPicker(select,values.map(value=>{const o=el('option',null,'思考：'+(effortNames[value]||value));o.value=value;return o;}),current&&values.includes(current)?current:item?.defaultEffort||'medium');}
+function renderModelControls(){const c=state.conversation||state.selected;if(!c)return;
+  if(pickerEpoch===state.epoch||pendingSettings?.epoch===state.epoch)return;
+  modelOptions($('chat-model'),state.models,c.settings?.model||c.model||state.defaults.defaultModel);effortOptions($('chat-effort'),state.models,$('chat-model').value,c.settings?.effort||c.effort||state.defaults.defaultEffort);}
+async function saveModel(){if(!state.selected)return;const epoch=state.epoch,target={...state.selected},settings={model:$('chat-model').value,effort:$('chat-effort').value};pendingSettings={epoch,settings};$('operation-info').textContent='应用后续轮次的模型设置…';try{await api('/api/settings',{...target,settings});if(epoch===state.epoch&&pendingSettings?.settings===settings){const c=state.conversation||state.selected;c.settings={...c.settings,...settings};$('operation-info').textContent='模型与思考强度已更新。';}}catch(e){if(epoch===state.epoch)$('operation-error').textContent=e.message;}finally{if(pendingSettings?.settings===settings){pendingSettings=null;renderModelControls();}}}
 $('chat-model').onchange=()=>{effortOptions($('chat-effort'),state.models,$('chat-model').value,null);saveModel();};$('chat-effort').onchange=saveModel;
 async function selectThread(thread){
   if(state.selected){state.drafts.set(key(state.selected),$('prompt').value);state.imageDrafts.set(key(state.selected),state.images);}const epoch=++state.epoch;state.source?.close();state.selected=thread;state.images=state.imageDrafts.get(key(thread))||[];renderImageDrafts();state.conversation=null;state.pendingSend=null;state.requestSignature=null;state.projectId=thread.projectId;state.openProjects.add(thread.projectId);
